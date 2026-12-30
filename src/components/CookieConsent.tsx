@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useDialogFocus } from '@/lib/useDialogFocus'
 
-const GTM_ID = 'GTM-PSXQ26Q4'
+const GTM_ID = 'GTM-PXWJ77L2'
 const GA4_ID = 'G-L8GL08965Y'
 const GTM_SCRIPT_ID = 'tac-gtm'
 

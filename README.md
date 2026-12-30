@@ -574,13 +574,22 @@ The confirmed canonical origin is `https://tacconstruction.ie`, without `www`. I
 
 No incomplete LocalBusiness schema is present.
 
+## Analytics and consent
+
+- **Google Tag Manager:** container `GTM-PXWJ77L2` (client-owned). Replaced the earlier `GTM-PSXQ26Q4` container.
+- **Google Analytics 4:** `G-L8GL08965Y`, configured inside the GTM container. No standalone `gtag.js`.
+- **Consent:** first-party banner in `src/components/CookieConsent.tsx` using Google Consent Mode v2 (basic). GTM is injected only after analytics consent; before that no Google script or request is made.
+- **Storage:** the `tac_consent` cookie holds `{v, analytics, marketing, ts}` for 180 days; expired or invalid records show the banner again.
+- **Withdrawal:** footer and Cookie Policy "Cookie Settings" reopen preferences; withdrawing analytics sets consent to denied, enables `ga-disable-G-L8GL08965Y` and deletes `_ga*` cookies.
+- The GTM and GA4 IDs live only in `GTM_ID` and `GA4_ID` at the top of `CookieConsent.tsx`.
+
 ## Pending or unconfirmed
 
 - Deployment and DNS on the confirmed domain.
 - Search Console/Bing verification and sitemap submission.
 - Dedicated social-share artwork and live-platform preview testing.
 - LocalBusiness data after legal name, address, telephone, service area, hours, and identifiers are approved.
-- Analytics, consent, and monitoring.
+- Uptime, error, form, and Core Web Vitals monitoring.
 - Production crawl/index test, redirects, and live canonical verification.
 
 # 16. Content and Business Information Requiring Confirmation
@@ -644,4 +653,5 @@ No incomplete LocalBusiness schema is present.
 - [ ] Verify DNS, HTTPS, redirects, canonicals, metadata, structured data, robots, and sitemap on production.
 - [ ] Configure Search Console and submit the sitemap.
 - [ ] Add approved LocalBusiness data only after client facts are confirmed.
-- [ ] Configure privacy-compliant analytics, consent, uptime, error, form, and Core Web Vitals monitoring.
+- [x] Configure privacy-compliant analytics and consent (GTM `GTM-PXWJ77L2`, GA4 `G-L8GL08965Y`, Consent Mode v2 basic).
+- [ ] Configure uptime, error, form, and Core Web Vitals monitoring.
