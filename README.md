@@ -13,7 +13,7 @@ T.A.C Construction is a residential construction and renovation website intended
 - **Primary conversions:** quote requests through `/contact`, service discovery, and service-detail visits
 - **Current status:** the main routes, responsive interface, service interactions, and first technical SEO foundation are implemented; production deployment and client-content verification are not confirmed
 
-The website currently contains provisional or unverified business claims, contact details, statistics, testimonials, project names, locations, dates, and placeholder photography. These must be approved by T.A.C Construction before launch. The contact form is presentation-only and does not send enquiries.
+The website currently contains provisional or unverified business claims, contact details, statistics, testimonials, project names, locations, dates, and placeholder photography. These must be approved by T.A.C Construction before launch. The contact form posts to `/api/contact`, which emails enquiries through Resend; it stays inactive until the Resend variables in Section 11 are configured.
 
 # 2. Technology Stack
 
@@ -34,7 +34,7 @@ The following versions are installed in the audited workspace:
 | `@types/react` | `19.2.14` | React types |
 | `@types/react-dom` | `19.2.3` | React DOM types |
 
-The project has no modal, carousel, icon, map, form-provider, backend, testing, or Three.js dependency. `npm list` reports several extraneous transitive WASM packages in the local installation; they are not declared project dependencies and no active source import was found.
+The only backend dependency is `resend` (official SDK, used server-side by `/api/contact`). Tests use Node's built-in test runner, with no extra test dependency. The project has no modal, carousel, icon, map, form-provider, or Three.js dependency. `npm list` reports several extraneous transitive WASM packages in the local installation; they are not declared project dependencies and no active source import was found.
 
 # 3. Development Commands
 
@@ -82,7 +82,8 @@ npm run start
 │   │   │   └── AboutClient.tsx      # Legacy, currently unimported
 │   │   ├── contact/
 │   │   │   ├── layout.tsx           # Contact metadata
-│   │   │   └── page.tsx             # Contact UI and local-only form state
+│   │   │   └── page.tsx             # Contact UI, validation and submission UX
+│   │   ├── api/contact/route.ts     # POST handler: Resend delivery
 │   │   ├── services/
 │   │   │   ├── [slug]/
 │   │   │   │   ├── page.tsx         # Static params, metadata, JSON-LD
@@ -127,7 +128,7 @@ npm run start
 | `/services/roofing` | `src/app/services/[slug]/page.tsx` | Roofing detail | Statically generated |
 | `/services/plumbing` | `src/app/services/[slug]/page.tsx` | Plumbing detail | Statically generated |
 | `/services/construction` | `src/app/services/[slug]/page.tsx` | General Construction detail | Statically generated |
-| `/contact` | `src/app/contact/page.tsx` | Contact information and project-enquiry form | UI implemented; submission not functional |
+| `/contact` | `src/app/contact/page.tsx` | Contact information and project-enquiry form | Implemented; delivery pending Resend activation |
 | `/robots.txt` | `src/app/robots.ts` | Crawler rules, sitemap, and host | Implemented |
 | `/sitemap.xml` | `src/app/sitemap.ts` | Static and service route URLs | Implemented |
 
@@ -286,13 +287,54 @@ The Contact route has:
 - Shared `.page-hero` reusing `/images/hero/hero-placeholder.jpg`.
 - Direct-contact cards for phone, WhatsApp, email, and location.
 - Claims for a 24-hour response and 100% Irish ownership.
-- A controlled React form with first name, last name, email, phone, service, and message fields.
+- A controlled React form with first name, last name, email, phone, service, and message fields, posting to `/api/contact`.
 - A CSS-generated Google Map placeholder.
 - Shared Footer.
 
-The form calls `preventDefault()` and only stores values in local component state. It has no server action, API route, form provider, validation messages, required attributes, success state, or data delivery. **It does not send enquiries.**
+Telephone, email (`contact@tacconstruction.ie`, set as `EMAIL` in `src/lib/seo.ts`) and WhatsApp are active links. The map is neither embedded nor connected to a map service.
 
-Focus and blur handlers visually highlight fields, while browser email/tel input types provide only native input semantics. The phone, email, location, WhatsApp label, response time, privacy statement, and ownership claim require confirmation. The contact cards are plain `div` elements: telephone, email, and WhatsApp are not active links. The map is neither embedded nor connected to a map service.
+## Contact form backend
+
+| File | Role |
+| --- | --- |
+| `src/lib/contact.ts` | Shared field rules, service list, limits, honeypot name, `CONTACT_FORM_VERIFIED` flag. Runs in browser and server. |
+| `src/lib/contact-server.ts` | Request checks, rate limiter, email builder and handler. No Next/Resend imports, so it is unit-testable. |
+| `src/app/api/contact/route.ts` | `POST` route: reads env vars and sends through the Resend SDK with an idempotency key. |
+| `src/lib/contact.test.ts` | `npm test`: 19 tests with a mocked sender (valid, invalid, missing config, provider failure, spam, duplicates, injection, rate limit). |
+
+**Flow:** browser validation → `POST /api/contact` (JSON) → same-origin check → 16 KB body cap → per-IP rate limit (5 per 10 min) → honeypot and minimum fill time (3 s) → server validation → Resend send. Success is shown only after Resend accepts the email; on any failure the form keeps the visitor's text and offers phone and WhatsApp.
+
+**Email:** From = `CONTACT_FROM_EMAIL` (our verified domain), To = `CONTACT_TO_EMAIL`, Reply-To = the validated customer address. HTML and plain-text versions; every value is HTML-escaped and single-line fields are stripped of CR/LF.
+
+**Analytics:** after a confirmed send, a `generate_lead` dataLayer event with only `form_id: contact_enquiry` is pushed, and only if analytics consent was granted. No personal data goes to GA4.
+
+**Responses:** `200` ok · `422` invalid (with field errors) · `400` bad request / spam · `403` cross-origin · `413` too large · `415` not JSON · `429` rate limited · `503` not configured · `502` provider failure.
+
+**Logging:** only provider error codes and missing-configuration notices; never names, addresses, phone numbers or message text.
+
+### Environment variables
+
+Copy `.env.example` to `.env.local` for local testing. In production set them in Vercel → Project → Settings → Environment Variables (Production, and Preview if previews should send):
+
+| Variable | Value |
+| --- | --- |
+| `RESEND_API_KEY` | Resend API key with *Sending access* only. Server-side; never prefixed with `NEXT_PUBLIC_`. |
+| `CONTACT_FROM_EMAIL` | Sender on the verified domain, e.g. `TAC Construction Website <website@tacconstruction.ie>`. |
+| `CONTACT_TO_EMAIL` | `tac.construction2025@gmail.com` |
+
+If any variable is missing or malformed the route returns `503` and the form tells the visitor to phone or WhatsApp instead. It never shows a false success.
+
+### Remaining activation steps
+
+1. Create the Resend account (Free plan) and an API key with sending access.
+2. In Resend → Domains, add `tacconstruction.ie` (a subdomain such as `send.tacconstruction.ie` keeps it separate from the mailbox) and add the SPF, DKIM and optional DMARC records Resend lists at Hosting Ireland. Do not remove existing MX/SPF records; merge SPF includes into the single existing SPF record if one exists. Wait for *Verified*.
+3. Add the three variables in Vercel and redeploy.
+4. End-to-end test on production: submit a real enquiry, confirm it arrives at the inbox, that *Reply* goes to the customer's address, that it is not in spam, and that `generate_lead` appears in GA4 DebugView only after analytics consent.
+5. In GTM `GTM-PXWJ77L2`, add a GA4 Event tag `generate_lead` triggered by the custom event `generate_lead`, publish, and mark it as a key event in GA4 if wanted.
+6. Set `CONTACT_FORM_VERIFIED = true` in `src/lib/contact.ts` so the Privacy Policy drops the "not yet confirmed" notice.
+7. Optional (distributed rate limiting): the in-memory limiter is per serverless instance. If spam appears, add a Vercel Firewall rate-limit rule for `POST /api/contact` (check availability on the current plan).
+
+Resend Free limits: 3,000 emails per month and 100 per day (check current limits in the Resend dashboard).
 
 # 12. Design System
 
@@ -605,10 +647,9 @@ No incomplete LocalBusiness schema is present.
 
 # 17. Known Gaps and Legacy Items
 
-- The contact form is non-functional and has no submission integration or complete validation.
-- Contact details and WhatsApp are not clickable links.
+- The contact form delivers email only after Resend activation (Section 11).
 - The map is a CSS placeholder.
-- No automated unit, integration, end-to-end, accessibility, or visual regression tests are configured.
+- Automated tests cover only the contact form backend (`npm test`); there are no end-to-end, accessibility, or visual regression tests.
 - `AboutClient.tsx` exists but is not imported.
 - Several legacy images and starter assets are unreferenced.
 - Legacy service SVGs remain beside active PNG placeholders.
@@ -639,8 +680,9 @@ No incomplete LocalBusiness schema is present.
 
 ## Functionality and quality
 
-- [ ] Implement form validation, secure submission, success/error feedback, and delivery monitoring.
-- [ ] Connect phone, email, and WhatsApp actions.
+- [x] Implement form validation, secure submission and success/error feedback.
+- [ ] Activate Resend (domain verification, Vercel variables) and test end to end (Section 11).
+- [x] Connect phone, email, and WhatsApp actions.
 - [ ] Replace the map placeholder.
 - [x] Add reduced-motion handling and overlay keyboard/focus handling.
 - [ ] Add proportionate automated and manual testing.

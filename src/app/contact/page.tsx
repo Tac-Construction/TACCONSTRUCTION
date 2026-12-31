@@ -3,11 +3,23 @@
 import Image from 'next/image'
 import Link from 'next/link'
 import { motion } from 'framer-motion'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Navbar from '@/components/Navbar'
 import Footer from '@/components/Footer'
 import { EMAIL, EMAIL_URL, PHONE_DISPLAY, PHONE_URL } from '@/lib/seo'
 import { WHATSAPP_URL } from '@/components/WhatsAppWidget'
+import { trackConsentedEvent } from '@/components/CookieConsent'
+import {
+  CONTACT_LIMITS,
+  CONTACT_SERVICES,
+  EMPTY_CONTACT_FIELDS,
+  HONEYPOT_FIELD,
+  normaliseContactFields,
+  validateContactFields,
+  type ContactErrors,
+  type ContactField,
+  type ContactResponse,
+} from '@/lib/contact'
 
 const F = 'var(--font-outfit), sans-serif'
 
@@ -38,29 +50,138 @@ const labelStyle: React.CSSProperties = {
 
 const fieldWrap: React.CSSProperties = { marginBottom: 24 }
 
+const errorTextStyle: React.CSSProperties = {
+  fontFamily: F,
+  fontSize: 12,
+  lineHeight: 1.5,
+  color: '#B00D27',
+  marginTop: 8,
+}
+
+const FIELD_ORDER: ContactField[] = ['firstName', 'lastName', 'email', 'phone', 'service', 'message']
+const FIELD_IDS: Record<ContactField, string> = {
+  firstName: 'contact-first-name',
+  lastName: 'contact-last-name',
+  email: 'contact-email',
+  phone: 'contact-phone',
+  service: 'contact-service',
+  message: 'contact-message',
+}
+
+type Status = 'idle' | 'submitting' | 'success' | 'invalid' | 'rate_limited' | 'failed'
+
+function newSubmissionId() {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`
+}
+
 export default function ContactPage() {
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    email: '',
-    phone: '',
-    service: '',
-    message: '',
-  })
+  const [formData, setFormData] = useState(EMPTY_CONTACT_FIELDS)
+  const [errors, setErrors] = useState<ContactErrors>({})
+  const [status, setStatus] = useState<Status>('idle')
+  const startedAt = useRef<number | null>(null)
+  const honeypot = useRef<HTMLInputElement>(null)
+  const submitting = useRef(false)
+  const statusRef = useRef<HTMLDivElement>(null)
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }))
+    const name = e.target.name as ContactField
+    startedAt.current ??= Date.now()
+    setFormData((prev) => ({ ...prev, [name]: e.target.value }))
+    if (errors[name]) setErrors((prev) => ({ ...prev, [name]: undefined }))
+    if (status === 'success') setStatus('idle')
   }
 
   const onFocus = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+    startedAt.current ??= Date.now()
     e.currentTarget.style.borderColor = '#C8102E'
     e.currentTarget.style.boxShadow = '0 0 0 3px rgba(200,16,46,0.08)'
   }
 
   const onBlur = (e: React.FocusEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    e.currentTarget.style.borderColor = 'rgba(17,17,17,0.12)'
+    const invalid = Boolean(errors[e.currentTarget.name as ContactField])
+    e.currentTarget.style.borderColor = invalid ? '#B00D27' : 'rgba(17,17,17,0.12)'
     e.currentTarget.style.boxShadow = 'none'
   }
+
+  const focusFirstError = (found: ContactErrors) => {
+    const first = FIELD_ORDER.find((field) => found[field])
+    if (first) document.getElementById(FIELD_IDS[first])?.focus()
+  }
+
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (submitting.current) return
+
+    const fields = normaliseContactFields(formData)
+    const found = validateContactFields(fields)
+    if (Object.keys(found).length > 0) {
+      setErrors(found)
+      setStatus('invalid')
+      focusFirstError(found)
+      return
+    }
+
+    submitting.current = true
+    setErrors({})
+    setStatus('submitting')
+
+    let next: Status = 'failed'
+    try {
+      const response = await fetch('/api/contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...fields,
+          [HONEYPOT_FIELD]: honeypot.current?.value ?? '',
+          startedAt: startedAt.current ?? Date.now(),
+          submissionId: newSubmissionId(),
+        }),
+      })
+      const result = (await response.json().catch(() => null)) as ContactResponse | null
+
+      if (response.ok && result?.ok) {
+        next = 'success'
+        setFormData(EMPTY_CONTACT_FIELDS)
+        startedAt.current = null
+        trackConsentedEvent('generate_lead', { form_id: 'contact_enquiry' })
+      } else if (result && !result.ok && result.code === 'invalid' && result.errors) {
+        next = 'invalid'
+        setErrors(result.errors)
+        focusFirstError(result.errors)
+      } else if (result && !result.ok && result.code === 'rate_limited') {
+        next = 'rate_limited'
+      }
+    } catch {
+      next = 'failed'
+    }
+
+    submitting.current = false
+    setStatus(next)
+    if (next !== 'invalid') requestAnimationFrame(() => statusRef.current?.focus())
+  }
+
+  const fieldProps = (field: ContactField) => ({
+    id: FIELD_IDS[field],
+    name: field,
+    value: formData[field],
+    onChange: handleChange,
+    onFocus,
+    onBlur,
+    'aria-invalid': errors[field] ? true : undefined,
+    'aria-describedby': errors[field] ? `${FIELD_IDS[field]}-error` : undefined,
+    style: errors[field] ? { ...inputStyle, border: '1px solid #B00D27' } : inputStyle,
+  })
+
+  const fieldError = (field: ContactField) =>
+    errors[field] ? (
+      <p id={`${FIELD_IDS[field]}-error`} style={errorTextStyle}>
+        {errors[field]}
+      </p>
+    ) : null
+
+  const isSubmitting = status === 'submitting'
 
   return (
     <>
@@ -152,68 +273,106 @@ export default function ContactPage() {
                 Project Enquiry
               </div>
 
-              <form onSubmit={(e) => e.preventDefault()}>
+              <form onSubmit={handleSubmit} noValidate aria-busy={isSubmitting} aria-describedby="contact-form-status">
                 <div className="responsive-two-col" style={{ gap: 20 }}>
                   <div style={fieldWrap}>
                     <label htmlFor="contact-first-name" style={labelStyle}>First Name <span aria-hidden="true">*</span></label>
-                    <input style={inputStyle} id="contact-first-name" autoComplete="given-name" required name="firstName" value={formData.firstName} onChange={handleChange} onFocus={onFocus} onBlur={onBlur} placeholder="John" />
+                    <input {...fieldProps('firstName')} autoComplete="given-name" required maxLength={CONTACT_LIMITS.name} placeholder="John" />
+                    {fieldError('firstName')}
                   </div>
                   <div style={fieldWrap}>
                     <label htmlFor="contact-last-name" style={labelStyle}>Last Name <span aria-hidden="true">*</span></label>
-                    <input style={inputStyle} id="contact-last-name" autoComplete="family-name" required name="lastName" value={formData.lastName} onChange={handleChange} onFocus={onFocus} onBlur={onBlur} placeholder="Murphy" />
+                    <input {...fieldProps('lastName')} autoComplete="family-name" required maxLength={CONTACT_LIMITS.name} placeholder="Murphy" />
+                    {fieldError('lastName')}
                   </div>
                 </div>
 
                 <div className="responsive-two-col" style={{ gap: 20 }}>
                   <div style={fieldWrap}>
                     <label htmlFor="contact-email" style={labelStyle}>Email <span aria-hidden="true">*</span></label>
-                    <input style={inputStyle} type="email" id="contact-email" autoComplete="email" required name="email" value={formData.email} onChange={handleChange} onFocus={onFocus} onBlur={onBlur} placeholder="john@example.com" />
+                    <input {...fieldProps('email')} type="email" autoComplete="email" required maxLength={CONTACT_LIMITS.email} placeholder="john@example.com" />
+                    {fieldError('email')}
                   </div>
                   <div style={fieldWrap}>
                     <label htmlFor="contact-phone" style={labelStyle}>Phone</label>
-                    <input style={inputStyle} type="tel" id="contact-phone" autoComplete="tel" name="phone" value={formData.phone} onChange={handleChange} onFocus={onFocus} onBlur={onBlur} placeholder="+353..." />
+                    <input {...fieldProps('phone')} type="tel" autoComplete="tel" maxLength={CONTACT_LIMITS.phone} placeholder="+353..." />
+                    {fieldError('phone')}
                   </div>
                 </div>
 
                 <div style={fieldWrap}>
                   <label htmlFor="contact-service" style={labelStyle}>Service Required</label>
-                  <select
-                    style={{ ...inputStyle, appearance: 'none', cursor: 'pointer' }}
-                    id="contact-service"
-                    name="service"
-                    value={formData.service}
-                    onChange={handleChange}
-                    onFocus={onFocus}
-                    onBlur={onBlur}
-                  >
+                  <select {...fieldProps('service')} style={{ ...fieldProps('service').style, appearance: 'none', cursor: 'pointer' }}>
                     <option value="">Select a service...</option>
-                    {['Full Renovation', 'Heating Systems', 'Roofing', 'Plumbing', 'General Construction', 'Other / Not Sure'].map((service) => (
-                      <option key={service} value={service.toLowerCase().replace(/\s/g, '-')}>
-                        {service}
+                    {CONTACT_SERVICES.map((service) => (
+                      <option key={service.value} value={service.value}>
+                        {service.label}
                       </option>
                     ))}
                   </select>
+                  {fieldError('service')}
                 </div>
 
                 <div style={fieldWrap}>
                   <label htmlFor="contact-message" style={labelStyle}>Message <span aria-hidden="true">*</span></label>
                   <textarea
-                    style={{ ...inputStyle, minHeight: 144, resize: 'vertical' }}
-                    id="contact-message"
+                    {...fieldProps('message')}
+                    style={{ ...fieldProps('message').style, minHeight: 144, resize: 'vertical' }}
                     required
-                    name="message"
-                    value={formData.message}
-                    onChange={handleChange}
-                    onFocus={onFocus}
-                    onBlur={onBlur}
+                    maxLength={CONTACT_LIMITS.messageMax}
                     placeholder="Tell us about your project scope, timeline, and what kind of help you need."
                   />
+                  {fieldError('message')}
+                </div>
+
+                {/* Honeypot: hidden from people and assistive technology; bots that fill every field are rejected. */}
+                <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
+                  <label htmlFor="contact-website-url">Leave this field empty</label>
+                  <input ref={honeypot} id="contact-website-url" name={HONEYPOT_FIELD} type="text" tabIndex={-1} autoComplete="off" defaultValue="" />
+                </div>
+
+                <div
+                  id="contact-form-status"
+                  ref={statusRef}
+                  tabIndex={-1}
+                  role={status === 'success' ? 'status' : 'alert'}
+                  style={{ outline: 'none' }}
+                >
+                  {status === 'success' && (
+                    <div style={{ fontFamily: F, fontSize: 14, lineHeight: 1.6, color: '#14532D', background: '#F0F7F2', border: '1px solid rgba(29,122,71,0.3)', padding: '14px 16px', marginBottom: 20 }}>
+                      <strong>Thank you, your enquiry has been sent.</strong> We&apos;ll get back to you within 24 hours.
+                    </div>
+                  )}
+                  {status === 'invalid' && (
+                    <p style={{ ...errorTextStyle, marginTop: 0, marginBottom: 16 }}>Please check the highlighted fields and try again.</p>
+                  )}
+                  {(status === 'failed' || status === 'rate_limited') && (
+                    <div style={{ fontFamily: F, fontSize: 14, lineHeight: 1.6, color: '#7A0A1C', background: '#FDF2F3', border: '1px solid rgba(176,13,39,0.25)', padding: '14px 16px', marginBottom: 20 }}>
+                      <strong>
+                        {status === 'rate_limited'
+                          ? 'You have sent several enquiries in a short time.'
+                          : 'Sorry, we couldn\u2019t send your enquiry right now.'}
+                      </strong>{' '}
+                      Your details are still in the form{status === 'rate_limited' ? ', so you can try again in a few minutes' : ' so you can try again'}. You can also
+                      call us on{' '}
+                      <a href={PHONE_URL} style={{ color: 'inherit' }}>
+                        {PHONE_DISPLAY}
+                      </a>{' '}
+                      or{' '}
+                      <a href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer" style={{ color: 'inherit' }}>
+                        message us on WhatsApp
+                      </a>
+                      .
+                    </div>
+                  )}
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 20, flexWrap: 'wrap', marginTop: 8 }}>
                   <motion.button
                     type="submit"
-                    whileHover={{ y: -1 }}
+                    disabled={isSubmitting}
+                    aria-disabled={isSubmitting}
+                    whileHover={isSubmitting ? undefined : { y: -1 }}
                     style={{
                       background: '#C8102E',
                       color: '#FFFFFF',
@@ -224,10 +383,11 @@ export default function ContactPage() {
                       textTransform: 'uppercase',
                       padding: '15px 28px',
                       border: '1px solid #A80C24',
-                      cursor: 'pointer',
+                      cursor: isSubmitting ? 'wait' : 'pointer',
+                      opacity: isSubmitting ? 0.7 : 1,
                     }}
                   >
-                    Send Enquiry
+                    {isSubmitting ? 'Sending…' : 'Send Enquiry'}
                   </motion.button>
                   <div style={{ fontFamily: F, fontSize: 12, color: 'rgba(17,17,17,0.48)' }}>
                     Your details stay private and are used only for this enquiry.{' '}

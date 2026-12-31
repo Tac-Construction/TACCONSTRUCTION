@@ -3,6 +3,7 @@ import Link from 'next/link'
 import Navbar from '@/components/Navbar'
 import Footer from '@/components/Footer'
 import { EMAIL, EMAIL_URL, PHONE_DISPLAY, PHONE_URL, SITE_NAME, SITE_URL, SOCIAL_IMAGE } from '@/lib/seo'
+import { CONTACT_FORM_VERIFIED } from '@/lib/contact'
 
 const description =
   'How Tac Construction Limited (TAC Construction) collects, uses and protects personal data when you use this website or contact us.'
@@ -36,7 +37,7 @@ export default function PrivacyPolicy() {
         <header className="legal-header">
           <div className="legal-header-inner">
             <h1>Privacy Policy</h1>
-            <p className="legal-updated">Last updated: 23 November 2026</p>
+            <p className="legal-updated">Last updated: 31 December 2026</p>
           </div>
         </header>
 
@@ -68,11 +69,28 @@ export default function PrivacyPolicy() {
           </p>
 
           <h3>The enquiry form on our Contact page</h3>
+          {!CONTACT_FORM_VERIFIED && (
+            <p>
+              <strong>The enquiry form is being set up and is not yet confirmed to be delivering enquiries.</strong>{' '}
+              If it cannot send your enquiry, it will tell you so and nothing is sent or stored. To be sure we receive
+              your enquiry, please contact us by phone, email or WhatsApp. When the form does send an enquiry, it is
+              handled as described below.
+            </p>
+          )}
           <p>
-            The enquiry form on our Contact page is not currently connected to any system.{' '}
-            <strong>Information you type into it is not sent to us, stored by us or shared with anyone.</strong> To
-            make an enquiry, please contact us by phone, email or WhatsApp. We will update this policy before the form
-            begins sending enquiries.
+            When you submit the enquiry form, we collect your first and last name, email address, phone number
+            (optional), the service you are interested in (optional) and your message.
+          </p>
+          <p>
+            Your enquiry is sent securely from our website to Resend, our email delivery provider, which delivers it as
+            an email to our business inbox. We use your email address only so that we can reply to you. The website
+            itself does not keep a database of enquiries; a copy is kept in our email inbox and in Resend&rsquo;s
+            delivery logs for a limited period. Your name, contact details and message are never sent to Google
+            Analytics.
+          </p>
+          <p>
+            To protect the form against spam and abuse, your IP address is checked briefly when you submit it. It is
+            not stored with your enquiry.
           </p>
 
           <h3>Analytics data (only with your consent)</h3>
@@ -119,6 +137,10 @@ export default function PrivacyPolicy() {
             </li>
             <li>
               <strong>Vercel Inc.</strong> hosts this website and processes technical data to deliver it.
+            </li>
+            <li>
+              <strong>Resend</strong> (Plus Five Five, Inc.) delivers enquiries submitted through the contact form to
+              our email inbox.
             </li>
             <li>
               <strong>WhatsApp (Meta)</strong>, if you choose to contact us through WhatsApp. WhatsApp&rsquo;s own

@@ -50,6 +50,18 @@ function readConsentSnapshot() {
   return parseConsent(raw) ? raw : ''
 }
 
+/**
+ * Pushes a GA4 conversion event through the GTM dataLayer, but only when the visitor has
+ * granted analytics consent. Callers must never pass personal data (names, emails, phones,
+ * message text) as parameters.
+ */
+export function trackConsentedEvent(event: string, params: Record<string, string> = {}) {
+  const raw = readConsentSnapshot()
+  if (!raw || !(JSON.parse(raw) as Consent).analytics) return
+  window.dataLayer = window.dataLayer || []
+  window.dataLayer.push({ event, ...params })
+}
+
 function subscribe(onChange: () => void) {
   window.addEventListener(CONSENT_CHANGE_EVENT, onChange)
   return () => window.removeEventListener(CONSENT_CHANGE_EVENT, onChange)

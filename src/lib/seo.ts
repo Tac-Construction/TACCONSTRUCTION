@@ -6,7 +6,7 @@ export const DEFAULT_DESCRIPTION =
 
 export const PHONE_DISPLAY = '+353 85 197 6302'
 export const PHONE_URL = 'tel:+353851976302'
-export const EMAIL = 'info@tacconstruction.ie'
+export const EMAIL = 'contact@tacconstruction.ie'
 export const EMAIL_URL = `mailto:${EMAIL}`
 
 export const SOCIAL_IMAGE = {
